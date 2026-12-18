@@ -12,8 +12,23 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: jobhunter_test
+          POSTGRES_PASSWORD: jobhunter_test
+          POSTGRES_DB: jobhunter_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U jobhunter_test -d jobhunter_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     env:
       UV_PYTHON: "3.12"
+      JOBHUNTER_TEST_DATABASE_URL: postgresql://jobhunter_test:jobhunter_test@localhost:5432/jobhunter_test
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
