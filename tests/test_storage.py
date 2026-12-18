@@ -236,7 +236,7 @@ def test_cli_dispatches_storage_commands(
         "protected_dotenv",
         lambda: {"JOBHUNTER_DATABASE_URL": "postgresql://localhost/test"},
     )
-    monkeypatch.setattr(storage_cli.psycopg, "connect", connect)
+    monkeypatch.setattr(psycopg, "connect", connect)
     action = Mock(return_value=result)
     monkeypatch.setattr(storage_cli, operation, action)
     monkeypatch.setattr(sys, "argv", ["jobhunter-store", *arguments])
@@ -266,7 +266,7 @@ def test_cli_list_outputs_recommendations_as_json(
         "protected_dotenv",
         lambda: {"JOBHUNTER_DATABASE_URL": "postgresql://localhost/test"},
     )
-    monkeypatch.setattr(storage_cli.psycopg, "connect", connect)
+    monkeypatch.setattr(psycopg, "connect", connect)
     monkeypatch.setattr(sys, "argv", ["jobhunter-store", "list"])
 
     assert storage_cli.main() == 0
