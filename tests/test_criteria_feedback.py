@@ -1,7 +1,10 @@
 import asyncio
 import json
 import os
+import subprocess
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
@@ -10,6 +13,7 @@ import psycopg
 import pytest
 from copilot import CopilotClient
 from copilot.session import CopilotSession
+from filelock import FileLock
 from pydantic import ValidationError
 
 from jobhunter import criteria_feedback, storage_cli
@@ -80,12 +84,88 @@ def test_save_refuses_stale_config_and_preserves_permissions(tmp_path: Path) -> 
     with pytest.raises(ValueError, match="modifiee"):
         save_config(path, original, updated)
     assert path.read_bytes() == b'{"criteria":["Another"]}'
-    assert list(tmp_path.iterdir()) == [path]
+    assert set(tmp_path.iterdir()) <= {path, tmp_path / ".config.json.lock"}
     path.write_bytes(original)
     save_config(path, original, updated)
     assert Config.load(path).criteria == ["Python", "SIG"]
     if os.name == "posix":
         assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_concurrent_saves_reject_stale_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only one concurrent save based on the same snapshot can succeed."""
+    path = tmp_path / "config.json"
+    original = b'{"criteria":["Python"]}'
+    first_update = b'{"criteria":["Python", "GIS"]}'
+    second_update = b'{"criteria":["Python", "SQL"]}'
+    path.write_bytes(original)
+    replace_started = threading.Event()
+    release_replace = threading.Event()
+    second_started = threading.Event()
+    real_replace = os.replace
+
+    def delayed_replace(src: Path, dst: Path) -> None:
+        replace_started.set()
+        if not release_replace.wait(timeout=5):
+            raise TimeoutError("Timed out waiting to replace the configuration")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(criteria_feedback.os, "replace", delayed_replace)
+
+    def second_save() -> None:
+        second_started.set()
+        save_config(path, original, second_update)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(save_config, path, original, first_update)
+        try:
+            assert replace_started.wait(timeout=5)
+            second = executor.submit(second_save)
+            assert second_started.wait(timeout=5)
+            with pytest.raises(TimeoutError):
+                second.result(timeout=0.25)
+        finally:
+            release_replace.set()
+        first.result(timeout=5)
+        with pytest.raises(ValueError, match="modifiee"):
+            second.result(timeout=5)
+    assert path.read_bytes() == first_update
+
+
+def test_save_waits_for_lock_from_another_process(tmp_path: Path) -> None:
+    """Wait for a sidecar lock held by another process before replacing the file."""
+    path = tmp_path / "config.json"
+    path.write_bytes(b"original")
+    script = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "from jobhunter.criteria_feedback import save_config\n"
+        "sys.stdout.write('ready\\n')\n"
+        "sys.stdout.flush()\n"
+        "save_config(Path(sys.argv[1]), b'original', b'updated')\n"
+    )
+    with FileLock(tmp_path / ".config.json.lock"):
+        process = subprocess.Popen(
+            [sys.executable, "-c", script, str(path)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert process.stdout is not None
+            assert process.stdout.readline() == "ready\n"
+            with pytest.raises(subprocess.TimeoutExpired):
+                process.wait(timeout=0.25)
+            assert path.read_bytes() == b"original"
+        except BaseException:
+            process.kill()
+            process.communicate()
+            raise
+    _, stderr = process.communicate(timeout=5)
+    assert process.returncode == 0, stderr
+    assert path.read_bytes() == b"updated"
 
 
 @pytest.mark.parametrize(

@@ -200,7 +200,11 @@ relancer une proposition avec les memes confirmations. Les deux commandes
 `feedback` et `review-feedback` acceptent `--config CHEMIN` pour choisir un
 autre fichier que `config.local.json`. Les criteres peuvent aussi etre modifies
 manuellement. Le fichier est compare a sa version initiale avant l'ecriture ;
-une difference est refusee. La modification reserialise le JSON.
+une difference est refusee. Les sauvegardes de l'application sont serialisees
+par un fichier de verrouillage `.<nom-du-fichier>.lock` dans le meme dossier :
+il peut rester apres l'utilisation et ne doit pas etre supprime pendant celle-ci.
+Ce verrou ne protege pas contre les modifications manuelles concurrentes.
+La modification reserialise le JSON.
 
 L'historique des candidatures est stocke, mais son affichage et son export ne
 sont pas encore implementes.

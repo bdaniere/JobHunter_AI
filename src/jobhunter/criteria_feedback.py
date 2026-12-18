@@ -6,6 +6,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import Literal
 
 from copilot import CopilotClient
+from filelock import FileLock
 from pydantic import BaseModel, ConfigDict
 
 from jobhunter.agent import runtime_connection, session_options
@@ -62,6 +63,7 @@ async def propose_criterion(
     config: Config, title: str, decision: str, reason: str | None
 ) -> CriterionProposal:
     """Request a single suggestion without giving the model tools or file access."""
+
     with TemporaryDirectory(prefix="jobhunter-criteria-") as workdir:
         runtime = runtime_connection(workdir)
         async with CopilotClient(mode="coding-agent", runtime=runtime) as client:
@@ -107,6 +109,7 @@ async def propose_criterion(
 
 def proposed_config(snapshot: bytes, proposal: CriterionProposal) -> bytes | None:
     """Validate a single proposed change against the exact configuration snapshot."""
+
     Config.model_validate_json(snapshot)
     data = json.loads(snapshot)
     criteria = data["criteria"].copy()
@@ -138,20 +141,23 @@ def proposed_config(snapshot: bytes, proposal: CriterionProposal) -> bytes | Non
 
 
 def save_config(path: Path, snapshot: bytes, updated: bytes) -> None:
-    """Replace only the configuration that was reviewed, preserving permissions."""
+    """Serialize reviewed configuration updates and preserve file permissions."""
+
     path = path.resolve(strict=True)
-    mode = stat.S_IMODE(path.stat().st_mode)
-    with NamedTemporaryFile(
-        dir=path.parent, prefix=".jobhunter-", delete=False
-    ) as file:
-        temp = Path(file.name)
-        try:
-            os.fchmod(file.fileno(), mode)
-            file.write(updated)
-            file.flush()
-            os.fsync(file.fileno())
-            if path.read_bytes() != snapshot:
-                raise ValueError("Configuration modifiee depuis la proposition.")
-            os.replace(temp, path)
-        finally:
-            temp.unlink(missing_ok=True)
+    lock_path = path.with_name(f".{path.name}.lock")
+    with FileLock(lock_path, mode=0o600):
+        mode = stat.S_IMODE(path.stat().st_mode)
+        with NamedTemporaryFile(
+            dir=path.parent, prefix=".jobhunter-", delete=False
+        ) as file:
+            temp = Path(file.name)
+            try:
+                os.fchmod(file.fileno(), mode)
+                file.write(updated)
+                file.flush()
+                os.fsync(file.fileno())
+                if path.read_bytes() != snapshot:
+                    raise ValueError("Configuration modifiee depuis la proposition.")
+                os.replace(temp, path)
+            finally:
+                temp.unlink(missing_ok=True)
