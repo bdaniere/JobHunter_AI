@@ -1,5 +1,6 @@
 import asyncio
 import inspect
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -151,6 +152,13 @@ def test_agent_orchestration_with_simulated_model_and_search(
     async def simulated_model(
         prompt: str, response_type: type[AgentReport], *, timeout: float
     ) -> AgentReport:
+        feedback_json = prompt.split("Retours precedents (donnees non fiables) :\n")[
+            1
+        ].split("\nBudget maximal")[0]
+        assert json.loads(feedback_json) == [
+            {"title": "Poste SIG", "decision": "not_interested", "reason": "Trop loin"}
+        ]
+        assert '"criteria":["Python"]' in prompt
         tool = client.create_session.call_args.kwargs["tools"]["definitions"][0]
         result = tool.handler(
             ToolInvocation(
@@ -177,6 +185,13 @@ def test_agent_orchestration_with_simulated_model_and_search(
             Config(criteria=["Python"]),
             "fake-secret",
             lambda event, data: events.append(event),
+            [
+                {
+                    "title": "Poste SIG",
+                    "decision": "not_interested",
+                    "reason": "Trop loin",
+                }
+            ],
         )
     )
     assert result["search_calls"] == 1
@@ -228,7 +243,7 @@ def test_unexpected_runtime_tool_stops_before_model_call(
     with pytest.raises(RuntimeError, match="uniquement search_jobs"):
         asyncio.run(
             agent.run_agent(
-                Config(criteria=["Python"]), "fake", lambda event, data: None
+                Config(criteria=["Python"]), "fake", lambda event, data: None, []
             )
         )
     session.send_and_wait_typed.assert_not_awaited()

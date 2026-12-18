@@ -4,6 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import AsyncMock
 
+import psycopg
 import pytest
 from pydantic import ValidationError
 
@@ -80,6 +81,7 @@ def test_failed_run_keeps_failure_log_without_success_report(
         "jobhunter.__main__.run_agent",
         AsyncMock(side_effect=SearchError("Tavily HTTP 432")),
     )
+    monkeypatch.setattr("jobhunter.__main__.load_feedback", lambda: [])
     assert main() == 1
     logs = list((tmp_path / "output").glob("*/events.jsonl"))
     assert len(logs) == 1
@@ -105,11 +107,16 @@ def test_run_logs_events_and_report_to_stdout(
     )
 
     async def run_with_event(
-        config: Config, key: str, journal: Callable[[str, dict[str, object]], None]
+        config: Config,
+        key: str,
+        journal: Callable[[str, dict[str, object]], None],
+        feedback: list[object],
     ) -> dict[str, str]:
+        assert feedback == []
         journal("agent.started", {})
         return {"report": "ok"}
 
+    monkeypatch.setattr("jobhunter.__main__.load_feedback", lambda: [])
     monkeypatch.setattr("jobhunter.__main__.run_agent", run_with_event)
     assert main() == 0
 
@@ -149,6 +156,7 @@ def test_run_uses_dotenv_key_without_loading_other_variables(
     )
     agent = AsyncMock(return_value={"report": "ok"})
     monkeypatch.setattr("jobhunter.__main__.run_agent", agent)
+    monkeypatch.setattr("jobhunter.__main__.load_feedback", lambda: [])
 
     assert main() == 0
     awaited = agent.await_args
@@ -200,6 +208,83 @@ def test_missing_dotenv_key_stops_cli_before_agent(
     assert "TAVILY_API_KEY manquante dans le fichier .env" in capsys.readouterr().err
     agent.assert_not_awaited()
     assert not (tmp_path / "output").exists()
+
+
+def test_database_failure_stops_before_agent_without_exposing_dsn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = tmp_path / "config.json"
+    config.write_text('{"criteria":["Python"]}', encoding="utf-8")
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "TAVILY_API_KEY=fake\nJOBHUNTER_DATABASE_URL=postgresql://test:secret@host/db\n",
+        encoding="utf-8",
+    )
+    env_file.chmod(0o600)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        sys, "argv", ["jobhunter", "--config", str(config), "--confirm-free-accounts"]
+    )
+    agent = AsyncMock()
+    monkeypatch.setattr("jobhunter.__main__.run_agent", agent)
+
+    def fail_connect(*args: object, **kwargs: object) -> None:
+        raise psycopg.OperationalError("secret")
+
+    monkeypatch.setattr(psycopg, "connect", fail_connect)
+    assert main() == 1
+    agent.assert_not_awaited()
+    captured = capsys.readouterr()
+    assert "Lecture des retours PostgreSQL impossible" in captured.err
+    assert "secret" not in captured.err + captured.out
+    assert not list((tmp_path / "output").glob("*/report.json"))
+
+
+def test_missing_database_url_stops_before_agent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = tmp_path / "config.json"
+    config.write_text('{"criteria":["Python"]}', encoding="utf-8")
+    env_file = tmp_path / ".env"
+    env_file.write_text("TAVILY_API_KEY=fake\n", encoding="utf-8")
+    env_file.chmod(0o600)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        sys, "argv", ["jobhunter", "--config", str(config), "--confirm-free-accounts"]
+    )
+    agent = AsyncMock()
+    monkeypatch.setattr("jobhunter.__main__.run_agent", agent)
+
+    assert main() == 1
+    agent.assert_not_awaited()
+    assert "JOBHUNTER_DATABASE_URL manquante" in capsys.readouterr().err
+
+
+def test_search_passes_feedback_without_logging_its_contents(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = tmp_path / "config.json"
+    config.write_text('{"criteria":["Python"]}', encoding="utf-8")
+    env_file = tmp_path / ".env"
+    env_file.write_text("TAVILY_API_KEY=fake\n", encoding="utf-8")
+    env_file.chmod(0o600)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        sys, "argv", ["jobhunter", "--config", str(config), "--confirm-free-accounts"]
+    )
+    feedback = [{"title": "Poste", "decision": "interested", "reason": "Texte prive"}]
+    monkeypatch.setattr("jobhunter.__main__.load_feedback", lambda: feedback)
+    agent = AsyncMock(return_value={"report": "ok"})
+    monkeypatch.setattr("jobhunter.__main__.run_agent", agent)
+
+    assert main() == 0
+    assert agent.await_args is not None
+    assert agent.await_args.args[3] == feedback
+    captured = capsys.readouterr()
+    assert "Texte prive" not in captured.out + captured.err
+    journal = next((tmp_path / "output").glob("*/events.jsonl")).read_text()
+    assert '"event": "feedback.loaded", "count": 1, "limit": 20' in journal
+    assert "Texte prive" not in journal
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions required")

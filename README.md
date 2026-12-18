@@ -15,6 +15,7 @@ encore l'application complete de suivi des candidatures.
 - Rapport JSON structure ; les identifiants de sources inconnus sont refuses.
 - Stockage PostgreSQL manuel et separe de la recherche : import des seules
   recommandations, decisions, entreprises et candidatures.
+- Lecture automatique des decisions recentes pour guider chaque recherche.
 - Aucun envoi de candidature, contact, acces Gmail ou lecture de CV.
 - Pas de scraping direct des sites d'emploi ni de verification automatique
   des pages finales. Une piste n'est pas une offre dont l'ouverture est prouvee.
@@ -123,6 +124,21 @@ Le drapeau confirme les verifications de facturation ; il ne les effectue pas.
 Chaque lancement est manuel, sans planificateur. Le modele peut etre change
 dans la configuration pour un modele disponible sur le compte.
 
+Avant chaque recherche, le programme lit dans PostgreSQL les 20 pistes aux
+decisions les plus recentes, au maximum. Seule la derniere decision de chaque
+piste est retenue. Son titre, la decision et sa raison eventuelle sont transmis
+a Copilot ; ils peuvent influencer les requetes envoyees a Tavily. Ne pas saisir
+de donnees personnelles ou confidentielles dans les raisons. Les criteres
+explicites restent prioritaires et ne sont pas modifies. L'interpretation des
+retours par le modele n'est pas garantie. La limite de 20 pistes ne limite pas
+la longueur des textes transmis ni le nombre exact de tokens consommes.
+
+La base doit etre configuree et le schema initialise avant une recherche. Si
+la lecture echoue, la recherche s'arrete explicitement avant tout appel a
+l'agent. Le journal indique seulement le nombre de retours charges, pas leur
+contenu. Les requetes generees peuvent toutefois en refleter le contenu et sont
+journalisees.
+
 Les resultats se trouvent dans `output/<date>-<identifiant>/` :
 
 - `events.jsonl` : execution observable, y compris les echecs ;
@@ -180,13 +196,14 @@ peut aussi etre `not_interested` ; les decisions successives sont conservees.
 recommandees sont importees, sans garantie qu'il s'agisse d'offres ouvertes.
 Un rapport identique importe deux fois ne cree pas de doublon.
 L'historique des candidatures est stocke, mais son affichage et son export ne
-sont pas encore implementes. Les decisions n'influencent pas encore les
-recherches suivantes ni les criteres : cette integration reste a construire.
+sont pas encore implementes. Les decisions guident les recherches suivantes
+sans modifier les criteres explicites.
 Aucune candidature n'est envoyee automatiquement.
 
 ## Donnees et limites
 
-Les criteres sont transmis a Copilot ; Tavily recoit les requetes generees.
+Les criteres et les retours recents sont transmis a Copilot ; Tavily recoit les
+requetes generees a partir de ces informations.
 Les extraits web sont transmis a Copilot et conserves dans les sorties locales.
 Ne pas mettre de donnees personnelles ou confidentielles dans les criteres.
 Le programme ne transmet pas de CV ni d'email, auxquels il n'a pas acces.

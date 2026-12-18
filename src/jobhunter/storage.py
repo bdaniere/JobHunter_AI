@@ -9,7 +9,7 @@ from psycopg.rows import TupleRow
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from jobhunter.agent import AgentReport
+from jobhunter.agent import AgentReport, FeedbackContext
 from jobhunter.search import Source
 
 # ███╗   ███╗ ██████╗ ██████╗ ███████╗██╗     ███████╗
@@ -146,6 +146,26 @@ def import_report(conn: psycopg.Connection[TupleRow], path: Path) -> tuple[int, 
 # ██╔══██╗██╔══╝  ██║     ██║   ██║██╔══██╗██║  ██║╚════██║
 # ██║  ██║███████╗╚██████╗╚██████╔╝██║  ██║██████╔╝███████║
 # ╚═╝  ╚═╝╚══════╝ ╚═════╝ ╚═════╝ ╚═╝  ╚═╝╚═════╝ ╚══════╝
+
+
+def recent_feedback(conn: psycopg.Connection[TupleRow]) -> list[FeedbackContext]:
+    """Return the latest decision for each of the 20 most recently reviewed leads."""
+    rows = conn.execute(
+        """SELECT r.title, f.decision, f.reason
+           FROM (
+               SELECT DISTINCT ON (lead_id)
+                      lead_id, decision, reason, created_at, id
+               FROM jobhunter.feedback
+               ORDER BY lead_id, created_at DESC, id DESC
+           ) f
+           JOIN LATERAL (
+               SELECT title FROM jobhunter.recommendation
+               WHERE lead_id = f.lead_id ORDER BY run_id DESC LIMIT 1
+           ) r ON true
+           ORDER BY f.created_at DESC, f.id DESC
+           LIMIT 20"""
+    ).fetchall()
+    return [{"title": row[0], "decision": row[1], "reason": row[2]} for row in rows]
 
 
 def add_feedback(
