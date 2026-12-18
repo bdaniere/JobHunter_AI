@@ -2,18 +2,16 @@ import argparse
 import asyncio
 import json
 import logging
-import os
-import sys
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from uuid import uuid4
 
 from copilot import JsonRpcError
-from dotenv import dotenv_values
 
 from jobhunter.agent import run_agent
-from jobhunter.config import Config
+from jobhunter.cli_logging import create_logger
+from jobhunter.config import Config, protected_dotenv
 
 # ██╗   ██╗████████╗██╗██╗     ███████╗
 # ██║   ██║╚══██╔══╝██║██║     ██╔════╝
@@ -26,33 +24,11 @@ from jobhunter.config import Config
 def tavily_api_key() -> str:
     """Return the Tavily API key from a protected .env file."""
 
-    try:
-        with Path(".env").open(encoding="utf-8") as file:
-            if os.name == "posix" and os.fstat(file.fileno()).st_mode & 0o077:
-                raise ValueError(
-                    "Permissions de .env trop ouvertes. Executer : chmod 600 .env"
-                )
-            values = dotenv_values(stream=file, interpolate=False)
-    except FileNotFoundError:
-        values = {}
-
+    values = protected_dotenv()
     key = (values.get("TAVILY_API_KEY") or "").strip()
     if not key:
         raise ValueError("Cle TAVILY_API_KEY manquante dans le fichier .env.")
     return key
-
-
-def create_logger() -> logging.Logger:
-    """Create a CLI logger that separates normal output from errors."""
-
-    logger = logging.Logger("jobhunter.cli", level=logging.INFO)
-    stdout_handler = logging.StreamHandler(sys.stdout)
-    stdout_handler.addFilter(lambda record: record.levelno < logging.ERROR)
-    logger.addHandler(stdout_handler)
-    stderr_handler = logging.StreamHandler(sys.stderr)
-    stderr_handler.setLevel(logging.ERROR)
-    logger.addHandler(stderr_handler)
-    return logger
 
 
 def create_parser() -> argparse.ArgumentParser:

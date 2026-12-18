@@ -13,7 +13,9 @@ encore l'application complete de suivi des candidatures.
 - Requetes, objectifs brefs, extraits sources, erreurs, usage en tokens lorsqu'il
   est fourni et motif d'arret dans un journal JSONL local.
 - Rapport JSON structure ; les identifiants de sources inconnus sont refuses.
-- Aucun envoi de candidature, contact, acces Gmail, lecture de CV ou acces SQL.
+- Stockage PostgreSQL manuel et separe de la recherche : import des seules
+  recommandations, decisions, entreprises et candidatures.
+- Aucun envoi de candidature, contact, acces Gmail ou lecture de CV.
 - Pas de scraping direct des sites d'emploi ni de verification automatique
   des pages finales. Une piste n'est pas une offre dont l'ouverture est prouvee.
 
@@ -75,8 +77,8 @@ TAVILY_API_KEY=coller_la_cle_ici
 
 Le fichier `.env` est ignore par Git mais reste **en clair** : ne pas le partager,
 et proteger aussi ses sauvegardes. Sur Linux et macOS, le programme refuse de le
-lire si ses permissions autorisent l'acces aux autres utilisateurs. Il charge
-uniquement `TAVILY_API_KEY`, depuis le `.env` du dossier courant. Une variable
+lire si ses permissions autorisent l'acces aux autres utilisateurs. La recherche
+charge `TAVILY_API_KEY` depuis le `.env` du dossier courant. Une variable
 d'environnement de meme nom est ignoree ; si la cle manque dans `.env`, une erreur
 est affichee.
 La cle reste dans le processus Python et l'en-tete HTTPS vers Tavily, pas dans
@@ -131,6 +133,57 @@ Un echec donne un code de sortie non nul et ne produit pas de rapport de succes.
 Une recherche valide sans piste peut produire une liste de recommandations vide.
 Un rapport sans aucun appel de recherche est refuse.
 
+## Suivi PostgreSQL manuel
+
+Utiliser une **base dediee** et un utilisateur sans droits superutilisateur,
+autorise a se connecter et a creer un schema dans cette base. Leur creation et
+leurs droits sont a definir avec l'administrateur PostgreSQL : aucune base ni
+aucun utilisateur n'est cree automatiquement par ce programme. Ne pas utiliser
+une base contenant des donnees sans rapport avec le projet.
+
+Dans le `.env` protege, ajouter l'URL de cette base (encoder les caracteres
+speciaux de l'utilisateur et du mot de passe selon le format URI PostgreSQL) :
+
+```dotenv
+JOBHUNTER_DATABASE_URL=postgresql://UTILISATEUR:MOT_DE_PASSE@localhost:5432/NOM_BASE
+```
+
+Cette valeur est lue uniquement depuis le `.env` du dossier courant. Ne pas
+communiquer l'URL ni la placer dans une commande, car elle contient un mot de
+passe. Le fichier et les donnees PostgreSQL ne sont pas chiffres par le projet.
+
+Apres verification de la destination, initialiser **explicitement** le schema
+`jobhunter` :
+
+```bash
+uv run jobhunter-store init
+```
+
+L'initialisation est transactionnelle et relancable ; elle refuse un schema
+`jobhunter` existant sans version reconnue. Elle modifie uniquement la base
+indiquee. La recherche IA n'ecrit jamais automatiquement dans PostgreSQL.
+
+Exemples d'operations manuelles :
+
+```bash
+uv run jobhunter-store import output/DOSSIER_DU_RAPPORT/report.json
+uv run jobhunter-store list
+uv run jobhunter-store feedback 1 interested --reason "Profil adapte"
+uv run jobhunter-store company "Entreprise exemple"
+uv run jobhunter-store application 1 --type spontaneous --date 2026-12-01 --status envoyee
+uv run jobhunter-store application 1 --type offer --lead-id 1 --date 2026-12-02 --status envoyee
+```
+
+Remplacer les identifiants par ceux affiches par les commandes. Une decision
+peut aussi etre `not_interested` ; les decisions successives sont conservees.
+`list` affiche la derniere decision pour chaque piste. Seules les sources
+recommandees sont importees, sans garantie qu'il s'agisse d'offres ouvertes.
+Un rapport identique importe deux fois ne cree pas de doublon.
+L'historique des candidatures est stocke, mais son affichage et son export ne
+sont pas encore implementes. Les decisions n'influencent pas encore les
+recherches suivantes ni les criteres : cette integration reste a construire.
+Aucune candidature n'est envoyee automatiquement.
+
 ## Donnees et limites
 
 Les criteres sont transmis a Copilot ; Tavily recoit les requetes generees.
@@ -146,9 +199,8 @@ l'eligibilite de chaque piste. Salaire, lieu, teletravail, deplacements et
 ouverture de l'offre restent a confirmer. Les dates estimees par Tavily ne sont
 pas des dates de publication garanties.
 
-Gmail en lecture seule, **PostgreSQL** existant, entreprises, candidatures
-historiques et spontanees, tableau de bord et export viendront apres validation
-de cette chaine. Cartographie et aide aux CV/lettres sont des etapes ulterieures.
+Gmail en lecture seule, tableau de bord et export restent a construire.
+Cartographie et aide aux CV/lettres sont des etapes ulterieures.
 SQLite ne fait pas partie du projet.
 
 ## Verification sans comptes
@@ -162,6 +214,10 @@ uv run jobhunter --config config.example.json --check-config
 ```
 
 Les tests utilisent des reponses HTTP simulees : ils ne consomment aucun quota.
+Sans `JOBHUNTER_TEST_DATABASE_URL`, les tests d'integration PostgreSQL sont
+ignores. Pour les lancer localement, fournir cette variable uniquement vers
+une base de test vide et jetable ; les tests ouvrent une transaction annulee a
+la fin de chaque test. Ils ne doivent pas viser une base personnelle.
 Ils ne valident pas la pertinence des annonces reelles ni le fonctionnement
 avec un abonnement donne. La validation complete necessite un vrai appel
 agent -> Tavily -> rapport source, apres configuration locale des comptes.
@@ -170,3 +226,5 @@ La CI GitHub Actions execute ces verifications sous Python 3.12 lors des push,
 des pull requests et sur lancement manuel. Elle installe les dependances depuis
 `uv.lock` ; elle n'a besoin ni de `.env`, ni de secrets ou de comptes Copilot
 et Tavily, et n'effectue aucune recherche reelle.
+Elle lance aussi les tests PostgreSQL sur un service jetable, avec des
+identifiants de test propres a la CI.
