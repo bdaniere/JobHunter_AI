@@ -15,9 +15,9 @@ from jobhunter.storage import (
     add_application,
     add_company,
     add_feedback,
+    get_feedback,
     import_report,
     initialize,
-    recent_feedback,
 )
 
 
@@ -73,7 +73,14 @@ def test_import_feedback_and_manual_applications(
     lead = db.execute("SELECT id, url FROM jobhunter.lead").fetchone()
     assert lead is not None
     assert lead[1] == "https://example.org/1"
-    add_feedback(db, lead[0], "not_interested", "Contrat inadapte")
+    feedback_id = add_feedback(db, lead[0], "not_interested", "Contrat inadapte")
+    assert get_feedback(db, feedback_id) == (
+        "Source 1",
+        "not_interested",
+        "Contrat inadapte",
+    )
+    with pytest.raises(ValueError, match="introuvable"):
+        get_feedback(db, -1)
     add_feedback(db, lead[0], "interested", None)
     assert db.execute("SELECT count(*) FROM jobhunter.feedback").fetchone() == (2,)
     with pytest.raises(psycopg.errors.ForeignKeyViolation):
@@ -147,42 +154,6 @@ def test_database_failure_rolls_back_import(
     assert db.execute("SELECT count(*) FROM jobhunter.lead").fetchone() == (0,)
 
 
-def test_recent_feedback_uses_latest_decision_per_lead_and_limits_count(
-    db: psycopg.Connection[TupleRow],
-) -> None:
-    initialize(db)
-    assert recent_feedback(db) == []
-    db.execute(
-        "INSERT INTO jobhunter.search_run (report_sha256, summary, search_calls) "
-        "VALUES ('test', 'test', 1)"
-    )
-    db.execute(
-        "INSERT INTO jobhunter.lead (url) "
-        "SELECT 'https://example.org/' || n FROM generate_series(1, 22) AS n"
-    )
-    db.execute(
-        """INSERT INTO jobhunter.recommendation
-           (run_id, lead_id, source_id, title, snippet, retrieved_at, reason, to_verify)
-           SELECT 1, id, 'S' || id, 'Title ' || id, 'text', now(), 'reason', '[]'
-           FROM jobhunter.lead ORDER BY id"""
-    )
-    db.execute(
-        "INSERT INTO jobhunter.feedback (lead_id, decision, reason) "
-        "SELECT id, 'interested', 'initial' FROM jobhunter.lead ORDER BY id"
-    )
-    add_feedback(db, 1, "not_interested", "Updated")
-    feedback = recent_feedback(db)
-    assert len(feedback) == 20
-    assert feedback[0] == {
-        "title": "Title 1",
-        "decision": "not_interested",
-        "reason": "Updated",
-    }
-    assert [item["title"] for item in feedback[1:]] == [
-        f"Title {i}" for i in range(22, 3, -1)
-    ]
-
-
 def test_cli_missing_configuration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -226,9 +197,12 @@ def test_cli_does_not_expose_connection_errors(
         (
             ["feedback", "4", "interested", "--reason", "test"],
             "add_feedback",
-            None,
+            8,
             (4, "interested", "test"),
-            "Decision enregistree.",
+            (
+                "Decision 8 enregistree. Pour reessayer : "
+                "jobhunter-store review-feedback 8"
+            ),
         ),
         (["company", "Example"], "add_company", 5, ("Example",), "Entreprise 5 creee."),
         (
@@ -276,6 +250,8 @@ def test_cli_dispatches_storage_commands(
     monkeypatch.setattr(psycopg, "connect", connect)
     action = Mock(return_value=result)
     monkeypatch.setattr(storage_cli, operation, action)
+    review = Mock()
+    monkeypatch.setattr(storage_cli, "review_feedback", review)
     monkeypatch.setattr(sys, "argv", ["jobhunter-store", *arguments])
 
     assert storage_cli.main() == 0
@@ -286,6 +262,9 @@ def test_cli_dispatches_storage_commands(
     captured = capsys.readouterr()
     assert captured.out.strip() == expected_output
     assert captured.err == ""
+    if operation == "add_feedback":
+        assert review.call_count == 1
+        assert review.call_args.args[:3] == (conn, 8, Path("config.local.json"))
 
 
 def test_cli_list_outputs_recommendations_as_json(
