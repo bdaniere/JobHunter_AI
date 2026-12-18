@@ -1,6 +1,8 @@
+import os
 from pathlib import Path
 from typing import Annotated, Self
 
+from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 #  ██████╗ ██████╗ ███╗   ██╗███████╗██╗ ██████╗
@@ -11,6 +13,22 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 #  ╚═════╝ ╚═════╝ ╚═╝  ╚═══╝╚═╝     ╚═╝ ╚═════╝
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+def protected_dotenv() -> dict[str, str | None]:
+    """Read .env without interpolation, rejecting insecure POSIX permissions.
+
+    Return an empty dictionary if the file is absent.
+    """
+    try:
+        with Path(".env").open(encoding="utf-8") as file:
+            if os.name == "posix" and os.fstat(file.fileno()).st_mode & 0o077:
+                raise ValueError(
+                    "Permissions de .env trop ouvertes. Executer : chmod 600 .env"
+                )
+            return dict(dotenv_values(stream=file, interpolate=False))
+    except FileNotFoundError:
+        return {}
 
 
 class Config(BaseModel):

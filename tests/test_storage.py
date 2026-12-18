@@ -4,6 +4,7 @@ import sys
 from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
+from unittest.mock import MagicMock, Mock
 
 import psycopg
 import pytest
@@ -168,4 +169,113 @@ def test_cli_does_not_expose_connection_errors(
 
     monkeypatch.setattr(psycopg, "connect", fail_connect)
     assert storage_cli.main() == 1
-    assert "secret" not in capsys.readouterr().err
+    captured = capsys.readouterr()
+    assert "Echec PostgreSQL (OperationalError)" in captured.err
+    assert "secret" not in captured.err + captured.out
+    assert captured.out == ""
+
+
+@pytest.mark.parametrize(
+    ("arguments", "operation", "result", "expected_args", "expected_output"),
+    [
+        (["init"], "initialize", None, (), "Schema PostgreSQL initialise."),
+        (
+            ["import", "report.json"],
+            "import_report",
+            (7, 2),
+            (Path("report.json"),),
+            "Recherche 7 : 2 recommandations importees.",
+        ),
+        (
+            ["feedback", "4", "interested", "--reason", "test"],
+            "add_feedback",
+            None,
+            (4, "interested", "test"),
+            "Decision enregistree.",
+        ),
+        (["company", "Example"], "add_company", 5, ("Example",), "Entreprise 5 creee."),
+        (
+            [
+                "application",
+                "5",
+                "--type",
+                "offer",
+                "--date",
+                "2026-12-01",
+                "--status",
+                "sent",
+                "--lead-id",
+                "4",
+                "--notes",
+                "note",
+                "--follow-up",
+                "2026-12-02",
+            ],
+            "add_application",
+            6,
+            (5, "offer", date(2026, 12, 1), "sent", 4, "note", date(2026, 12, 2)),
+            "Candidature 6 enregistree.",
+        ),
+    ],
+)
+def test_cli_dispatches_storage_commands(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    arguments: list[str],
+    operation: str,
+    result: object,
+    expected_args: tuple[object, ...],
+    expected_output: str,
+) -> None:
+    """Execute each storage operation with parsed arguments and report its result."""
+    conn = MagicMock()
+    connect = MagicMock()
+    connect.return_value.__enter__.return_value = conn
+    monkeypatch.setattr(
+        storage_cli,
+        "protected_dotenv",
+        lambda: {"JOBHUNTER_DATABASE_URL": "postgresql://localhost/test"},
+    )
+    monkeypatch.setattr(storage_cli.psycopg, "connect", connect)
+    action = Mock(return_value=result)
+    monkeypatch.setattr(storage_cli, operation, action)
+    monkeypatch.setattr(sys, "argv", ["jobhunter-store", *arguments])
+
+    assert storage_cli.main() == 0
+    action.assert_called_once_with(conn, *expected_args)
+    connect.assert_called_once_with(
+        "postgresql://localhost/test", connect_timeout=5, autocommit=True
+    )
+    captured = capsys.readouterr()
+    assert captured.out.strip() == expected_output
+    assert captured.err == ""
+
+
+def test_cli_list_outputs_recommendations_as_json(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Display each stored recommendation as a JSON object."""
+    conn = MagicMock()
+    conn.execute.return_value.fetchall.return_value = [
+        (4, "https://example.org", "Developer", "Python", ["Salaire"], None, None)
+    ]
+    connect = MagicMock()
+    connect.return_value.__enter__.return_value = conn
+    monkeypatch.setattr(
+        storage_cli,
+        "protected_dotenv",
+        lambda: {"JOBHUNTER_DATABASE_URL": "postgresql://localhost/test"},
+    )
+    monkeypatch.setattr(storage_cli.psycopg, "connect", connect)
+    monkeypatch.setattr(sys, "argv", ["jobhunter-store", "list"])
+
+    assert storage_cli.main() == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "id": 4,
+        "url": "https://example.org",
+        "title": "Developer",
+        "reason": "Python",
+        "to_verify": ["Salaire"],
+        "decision": None,
+        "feedback_reason": None,
+    }
