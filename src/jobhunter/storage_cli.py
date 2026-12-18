@@ -130,11 +130,21 @@ def execute_command(
 
     elif args.command == "feedback":
         feedback_id = add_feedback(conn, args.lead_id, args.decision, args.reason)
+        from shlex import join
+
+        retry_command = join(
+            [
+                "jobhunter-store",
+                "review-feedback",
+                str(feedback_id),
+                "--config",
+                str(args.config),
+            ]
+        )
         logger.info(
-            "Decision %s enregistree. Pour reessayer : "
-            "jobhunter-store review-feedback %s",
+            "Decision %s enregistree. Pour reessayer : %s",
             feedback_id,
-            feedback_id,
+            retry_command,
         )
         review_feedback(conn, feedback_id, args.config, logger)
 
