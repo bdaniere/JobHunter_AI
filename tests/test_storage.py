@@ -201,7 +201,7 @@ def test_cli_does_not_expose_connection_errors(
             (4, "interested", "test"),
             (
                 "Decision 8 enregistree. Pour reessayer : "
-                "jobhunter-store review-feedback 8"
+                "jobhunter-store review-feedback 8 --config config.local.json"
             ),
         ),
         (["company", "Example"], "add_company", 5, ("Example",), "Entreprise 5 creee."),
