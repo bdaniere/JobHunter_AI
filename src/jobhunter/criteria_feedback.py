@@ -135,7 +135,12 @@ def proposed_config(snapshot: bytes, proposal: CriterionProposal) -> bytes | Non
             raise ValueError("Une suppression ne doit pas contenir de nouveau texte.")
         else:
             del criteria[index]
-    if len(set(criteria)) != len(criteria) or criteria == data["criteria"]:
+    normalized_criteria = [text.strip() for text in criteria]
+    original_criteria = [text.strip() for text in data["criteria"]]
+    if (
+        len(set(normalized_criteria)) != len(normalized_criteria)
+        or normalized_criteria == original_criteria
+    ):
         raise ValueError("Proposition identique ou critere en double.")
     data["criteria"] = criteria
     Config.model_validate(data)
