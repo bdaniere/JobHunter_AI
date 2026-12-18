@@ -1,0 +1,17 @@
+{
+  "criteria": [
+    "Rechercher des postes de developpement Python en Auvergne-Rhone-Alpes.",
+    "Privilegier les domaines SIG, donnees spatiales et BIM, sans exclure les autres secteurs.",
+    "CDI de preference, CDD possible ; exclure le freelance.",
+    "Lyon ou environs de Bourgoin-Jallieu : presentiel possible, teletravail souhaite.",
+    "Grenoble : exclure les postes imposant du presentiel.",
+    "Ailleurs en France : teletravail integral uniquement ; signaler les deplacements.",
+    "Objectif salarial : 40000 EUR brut/an ; minimum negociable : 35000 EUR.",
+    "Salaire ou teletravail absent : information a verifier, pas exclusion automatique."
+  ],
+  "model": "auto",
+  "max_searches": 3,
+  "results_per_search": 5,
+  "max_model_turns": 6,
+  "timeout_seconds": 180
+}
