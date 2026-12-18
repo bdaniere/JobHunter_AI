@@ -2,7 +2,9 @@ import asyncio
 import json
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier, BrokenBarrierError
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
 
@@ -80,12 +82,52 @@ def test_save_refuses_stale_config_and_preserves_permissions(tmp_path: Path) -> 
     with pytest.raises(ValueError, match="modifiee"):
         save_config(path, original, updated)
     assert path.read_bytes() == b'{"criteria":["Another"]}'
-    assert list(tmp_path.iterdir()) == [path]
+    lock = tmp_path / ".config.json.lock"
+    assert set(tmp_path.iterdir()) == {path, lock}
+    lock_inode = lock.stat().st_ino
     path.write_bytes(original)
     save_config(path, original, updated)
+    assert lock.stat().st_ino == lock_inode
     assert Config.load(path).criteria == ["Python", "SIG"]
     if os.name == "posix":
         assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_concurrent_saves_reject_stale_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "config.json"
+    original = b'{"criteria":["Python"]}'
+    path.write_bytes(original)
+    updates = [b'{"criteria":["Python","SIG"]}', b'{"criteria":["Python","SQL"]}']
+    start = Barrier(2)
+    reads = Barrier(2)
+    read_bytes = Path.read_bytes
+
+    def synchronized_read(file: Path) -> bytes:
+        contents = read_bytes(file)
+        if file == path:
+            try:
+                reads.wait(timeout=1)
+            except BrokenBarrierError:
+                pass
+        return contents
+
+    def save(updated: bytes) -> bool:
+        start.wait(timeout=5)
+        try:
+            save_config(path, original, updated)
+        except ValueError as exc:
+            assert "modifiee" in str(exc)
+            return False
+        return True
+
+    monkeypatch.setattr(Path, "read_bytes", synchronized_read)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(save, updates))
+    assert sorted(results) == [False, True]
+    assert read_bytes(path) == updates[results.index(True)]
+    assert set(tmp_path.iterdir()) == {path, tmp_path / ".config.json.lock"}
 
 
 @pytest.mark.parametrize(
