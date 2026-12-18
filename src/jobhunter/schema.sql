@@ -77,5 +77,8 @@ CREATE TABLE IF NOT EXISTS jobhunter.application (
     CHECK (application_type <> 'offer' OR lead_id IS NOT NULL)
 );
 
+CREATE INDEX IF NOT EXISTS recommendation_lead_idx
+    ON jobhunter.recommendation (lead_id, run_id DESC);
+
 CREATE INDEX IF NOT EXISTS feedback_lead_idx
     ON jobhunter.feedback (lead_id, created_at DESC, id DESC);
