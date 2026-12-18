@@ -153,15 +153,36 @@ def add_feedback(
     lead_id: int,
     decision: Literal["interested", "not_interested"],
     reason: str | None,
-) -> None:
+) -> int:
     """Record a manual decision and optional reason for a lead."""
 
     with conn.transaction():
-        conn.execute(
+        row = conn.execute(
             "INSERT INTO jobhunter.feedback (lead_id, decision, reason) "
-            "VALUES (%s,%s,%s)",
+            "VALUES (%s,%s,%s) RETURNING id",
             (lead_id, decision, reason),
-        )
+        ).fetchone()
+        if row is None:
+            raise RuntimeError("Decision non enregistree.")
+        return int(row[0])
+
+
+def get_feedback(
+    conn: psycopg.Connection[TupleRow], feedback_id: int
+) -> tuple[str, str, str | None]:
+    """Fetch one saved feedback with its latest recommendation title."""
+
+    row = conn.execute(
+        """SELECT r.title, f.decision, f.reason FROM jobhunter.feedback f
+           JOIN LATERAL (
+               SELECT title FROM jobhunter.recommendation
+               WHERE lead_id = f.lead_id ORDER BY run_id DESC LIMIT 1
+           ) r ON true WHERE f.id = %s""",
+        (feedback_id,),
+    ).fetchone()
+    if row is None:
+        raise ValueError("Feedback introuvable ou sans recommandation associee.")
+    return (row[0], row[1], row[2])
 
 
 def add_company(conn: psycopg.Connection[TupleRow], name: str) -> int:

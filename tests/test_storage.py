@@ -15,6 +15,7 @@ from jobhunter.storage import (
     add_application,
     add_company,
     add_feedback,
+    get_feedback,
     import_report,
     initialize,
 )
@@ -72,7 +73,14 @@ def test_import_feedback_and_manual_applications(
     lead = db.execute("SELECT id, url FROM jobhunter.lead").fetchone()
     assert lead is not None
     assert lead[1] == "https://example.org/1"
-    add_feedback(db, lead[0], "not_interested", "Contrat inadapte")
+    feedback_id = add_feedback(db, lead[0], "not_interested", "Contrat inadapte")
+    assert get_feedback(db, feedback_id) == (
+        "Source 1",
+        "not_interested",
+        "Contrat inadapte",
+    )
+    with pytest.raises(ValueError, match="introuvable"):
+        get_feedback(db, -1)
     add_feedback(db, lead[0], "interested", None)
     assert db.execute("SELECT count(*) FROM jobhunter.feedback").fetchone() == (2,)
     with pytest.raises(psycopg.errors.ForeignKeyViolation):
@@ -189,9 +197,12 @@ def test_cli_does_not_expose_connection_errors(
         (
             ["feedback", "4", "interested", "--reason", "test"],
             "add_feedback",
-            None,
+            8,
             (4, "interested", "test"),
-            "Decision enregistree.",
+            (
+                "Decision 8 enregistree. Pour reessayer : "
+                "jobhunter-store review-feedback 8 --config config.local.json"
+            ),
         ),
         (["company", "Example"], "add_company", 5, ("Example",), "Entreprise 5 creee."),
         (
@@ -239,6 +250,8 @@ def test_cli_dispatches_storage_commands(
     monkeypatch.setattr(psycopg, "connect", connect)
     action = Mock(return_value=result)
     monkeypatch.setattr(storage_cli, operation, action)
+    review = Mock()
+    monkeypatch.setattr(storage_cli, "review_feedback", review)
     monkeypatch.setattr(sys, "argv", ["jobhunter-store", *arguments])
 
     assert storage_cli.main() == 0
@@ -249,6 +262,9 @@ def test_cli_dispatches_storage_commands(
     captured = capsys.readouterr()
     assert captured.out.strip() == expected_output
     assert captured.err == ""
+    if operation == "add_feedback":
+        assert review.call_count == 1
+        assert review.call_args.args[:3] == (conn, 8, Path("config.local.json"))
 
 
 def test_cli_list_outputs_recommendations_as_json(

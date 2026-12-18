@@ -98,22 +98,29 @@ def validate_report(report: AgentReport, search: SearchTool) -> None:
         seen.add(source_id)
 
 
-def session_options(config: Config, search: SearchTool) -> CreateSessionOptions:
+def session_options(
+    config: Config, search: SearchTool | None, system_message: str = SYSTEM_MESSAGE
+) -> CreateSessionOptions:
     """Build restricted Copilot session options for the search tool."""
 
     def deny_permission(
         request: PermissionRequest, invocation: PermissionInvocation
     ) -> PermissionRequestResult:
         """Log and reject permission requests from the session."""
-        search.journal("permission.denied", {"request_type": type(request).__name__})
-        return PermissionDecisionReject(feedback="Seul search_jobs est autorise.")
+        if search is not None:
+            search.journal(
+                "permission.denied", {"request_type": type(request).__name__}
+            )
+        return PermissionDecisionReject(feedback="Permission refusee.")
 
     return {
         "model": config.model,
-        "system_message": {"mode": "replace", "content": SYSTEM_MESSAGE},
+        "system_message": {"mode": "replace", "content": system_message},
         "tools": {
-            "definitions": [search.definition()],
-            "available_tools": ToolSet().add_custom("search_jobs"),
+            "definitions": [search.definition()] if search is not None else [],
+            "available_tools": (
+                ToolSet().add_custom("search_jobs") if search is not None else ToolSet()
+            ),
             "manage_schedule_enabled": False,
         },
         "permissions": {"on_request": deny_permission},
@@ -151,10 +158,8 @@ def session_options(config: Config, search: SearchTool) -> CreateSessionOptions:
 # ╚═╝  ╚═╝ ╚═════╝ ╚══════╝╚═╝  ╚═══╝   ╚═╝
 
 
-async def run_agent(
-    config: Config, api_key: str, journal: Journal
-) -> dict[str, object]:
-    """Run a restricted search session and return its validated report and sources."""
+def runtime_connection(workdir: str) -> RuntimeConnection:
+    """Create the restricted runtime used by Copilot sessions."""
     if any(
         os.environ.get(key)
         for key in (
@@ -175,10 +180,17 @@ async def run_agent(
     state_dir = data_home / "jobhunter-ai" / "copilot"
     state_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
 
+    return RuntimeConnection.for_spawned_stdio(
+        working_directory=workdir, base_directory=str(state_dir), env=child_env
+    )
+
+
+async def run_agent(
+    config: Config, api_key: str, journal: Journal
+) -> dict[str, object]:
+    """Run a restricted search session and return its validated report and sources."""
     with TemporaryDirectory(prefix="jobhunter-agent-") as workdir:
-        runtime = RuntimeConnection.for_spawned_stdio(
-            working_directory=workdir, base_directory=str(state_dir), env=child_env
-        )
+        runtime = runtime_connection(workdir)
         async with (
             httpx.AsyncClient(timeout=30, follow_redirects=False) as http,
             CopilotClient(mode="coding-agent", runtime=runtime) as client,

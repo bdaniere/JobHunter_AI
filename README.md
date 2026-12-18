@@ -15,6 +15,7 @@ encore l'application complete de suivi des candidatures.
 - Rapport JSON structure ; les identifiants de sources inconnus sont refuses.
 - Stockage PostgreSQL manuel et separe de la recherche : import des seules
   recommandations, decisions, entreprises et candidatures.
+- Proposition de mise a jour des criteres apres un feedback, avec validation.
 - Aucun envoi de candidature, contact, acces Gmail ou lecture de CV.
 - Pas de scraping direct des sites d'emploi ni de verification automatique
   des pages finales. Une piste n'est pas une offre dont l'ouverture est prouvee.
@@ -123,6 +124,10 @@ Le drapeau confirme les verifications de facturation ; il ne les effectue pas.
 Chaque lancement est manuel, sans planificateur. Le modele peut etre change
 dans la configuration pour un modele disponible sur le compte.
 
+La recherche utilise les criteres du fichier JSON, sans lire les feedbacks
+directement dans PostgreSQL. Seules les propositions de criteres acceptees
+sont prises en compte lors des recherches suivantes.
+
 Les resultats se trouvent dans `output/<date>-<identifiant>/` :
 
 - `events.jsonl` : execution observable, y compris les echecs ;
@@ -169,6 +174,8 @@ Exemples d'operations manuelles :
 uv run jobhunter-store import output/DOSSIER_DU_RAPPORT/report.json
 uv run jobhunter-store list
 uv run jobhunter-store feedback 1 interested --reason "Profil adapte"
+uv run jobhunter-store feedback-history
+uv run jobhunter-store review-feedback 1
 uv run jobhunter-store company "Entreprise exemple"
 uv run jobhunter-store application 1 --type spontaneous --date 2026-12-01 --status envoyee
 uv run jobhunter-store application 1 --type offer --lead-id 1 --date 2026-12-02 --status envoyee
@@ -179,14 +186,35 @@ peut aussi etre `not_interested` ; les decisions successives sont conservees.
 `list` affiche la derniere decision pour chaque piste. Seules les sources
 recommandees sont importees, sans garantie qu'il s'agisse d'offres ouvertes.
 Un rapport identique importe deux fois ne cree pas de doublon.
+Apres l'enregistrement d'une decision, le programme propose d'appeler Copilot
+pour formuler une modification des criteres. Confirmer d'abord l'appel et son
+cout potentiel ; le titre de la piste, la decision, sa raison et les criteres
+existants seront transmis a Copilot. Ne pas saisir de donnees personnelles ou
+confidentielles dans ces champs. Apres affichage de la proposition, une seconde
+confirmation est necessaire avant toute modification du fichier JSON. Une
+proposition peut aussi conclure qu'aucune modification n'est necessaire.
+
+Le feedback reste enregistre en cas de refus ou d'echec. La commande
+`feedback-history` affiche les identifiants ; `review-feedback ID` permet de
+relancer une proposition avec les memes confirmations. Les deux commandes
+`feedback` et `review-feedback` acceptent `--config CHEMIN` pour choisir un
+autre fichier que `config.local.json`. Les criteres peuvent aussi etre modifies
+manuellement. Le fichier est compare a sa version initiale avant l'ecriture ;
+une difference est refusee. Les sauvegardes de l'application sont serialisees
+par un fichier de verrouillage `.<nom-du-fichier>.lock` dans le meme dossier :
+il peut rester apres l'utilisation et ne doit pas etre supprime pendant celle-ci.
+Ce verrou ne protege pas contre les modifications manuelles concurrentes.
+La modification reserialise le JSON.
+
 L'historique des candidatures est stocke, mais son affichage et son export ne
-sont pas encore implementes. Les decisions n'influencent pas encore les
-recherches suivantes ni les criteres : cette integration reste a construire.
+sont pas encore implementes.
 Aucune candidature n'est envoyee automatiquement.
 
 ## Donnees et limites
 
-Les criteres sont transmis a Copilot ; Tavily recoit les requetes generees.
+Les criteres sont transmis a Copilot pendant la recherche ; Tavily recoit les
+requetes generees. Un feedback n'est transmis a Copilot pour proposition qu'apres
+confirmation de l'utilisateur.
 Les extraits web sont transmis a Copilot et conserves dans les sorties locales.
 Ne pas mettre de donnees personnelles ou confidentielles dans les criteres.
 Le programme ne transmet pas de CV ni d'email, auxquels il n'a pas acces.

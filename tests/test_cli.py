@@ -105,7 +105,9 @@ def test_run_logs_events_and_report_to_stdout(
     )
 
     async def run_with_event(
-        config: Config, key: str, journal: Callable[[str, dict[str, object]], None]
+        config: Config,
+        key: str,
+        journal: Callable[[str, dict[str, object]], None],
     ) -> dict[str, str]:
         journal("agent.started", {})
         return {"report": "ok"}

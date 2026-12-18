@@ -151,6 +151,7 @@ def test_agent_orchestration_with_simulated_model_and_search(
     async def simulated_model(
         prompt: str, response_type: type[AgentReport], *, timeout: float
     ) -> AgentReport:
+        assert '"criteria":["Python"]' in prompt
         tool = client.create_session.call_args.kwargs["tools"]["definitions"][0]
         result = tool.handler(
             ToolInvocation(
