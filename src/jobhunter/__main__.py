@@ -7,13 +7,11 @@ from functools import partial
 from pathlib import Path
 from uuid import uuid4
 
-import psycopg
 from copilot import JsonRpcError
 
-from jobhunter.agent import FeedbackContext, run_agent
+from jobhunter.agent import run_agent
 from jobhunter.cli_logging import create_logger
 from jobhunter.config import Config, protected_dotenv
-from jobhunter.storage import recent_feedback
 
 # ██╗   ██╗████████╗██╗██╗     ███████╗
 # ██║   ██║╚══██╔══╝██║██║     ██╔════╝
@@ -31,22 +29,6 @@ def tavily_api_key() -> str:
     if not key:
         raise ValueError("Cle TAVILY_API_KEY manquante dans le fichier .env.")
     return key
-
-
-def load_feedback() -> list[FeedbackContext]:
-    """Read feedback without modifying the configured database."""
-    dsn = (protected_dotenv().get("JOBHUNTER_DATABASE_URL") or "").strip()
-    if not dsn:
-        raise ValueError("JOBHUNTER_DATABASE_URL manquante dans le fichier .env.")
-    try:
-        with psycopg.connect(dsn, connect_timeout=5) as conn:
-            conn.read_only = True
-            return recent_feedback(conn)
-    except psycopg.Error as exc:
-        raise RuntimeError(
-            "Lecture des retours PostgreSQL impossible : verifier la connexion, "
-            "les droits et l'initialisation du schema."
-        ) from exc
 
 
 def create_parser() -> argparse.ArgumentParser:
@@ -115,9 +97,7 @@ def main() -> int:
         logger.info("Journal local : %s", run_dir)
 
         try:
-            feedback = load_feedback()
-            journal("feedback.loaded", {"count": len(feedback), "limit": 20})
-            result = asyncio.run(run_agent(config, api_key, journal, feedback))
+            result = asyncio.run(run_agent(config, api_key, journal))
         except (OSError, ValueError, RuntimeError, TimeoutError, JsonRpcError) as exc:
             journal("agent.failed", {"error_type": type(exc).__name__})
             raise
